@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, MoreHorizontal, X, User, Baby, Star, StarOff, Crown } from 'lucide-react';
 import { toast } from 'sonner';
 import { SearchBar } from './SearchBar';
@@ -16,17 +16,31 @@ interface RecentBookingsProps {
 }
 
 const ITEMS_PER_PAGE = 5;
+const SEARCH_DELAY_MS = 800;
 
 export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
   const [searchQuery, setSearchQuery] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
   const [currentPage, setCurrentPage] = useState(1);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [totalCount, setTotalCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
 
+  useEffect(() => {
+    if (searchQuery === appliedSearch) return;
+
+    const timeout = setTimeout(() => {
+      setAppliedSearch(searchQuery);
+      setCurrentPage(1);
+    }, SEARCH_DELAY_MS);
+
+    return () => clearTimeout(timeout);
+  }, [searchQuery, appliedSearch]);
+
   // Fetch bookings from API with server-side pagination
   useEffect(() => {
+    const controller = new AbortController();
     const fetchBookings = async () => {
       setIsLoading(true);
       try {
@@ -47,15 +61,17 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
         }
 
         // Add search filter (server-side)
-        if (searchQuery) {
-          params.append('search', searchQuery);
+        if (appliedSearch) {
+          params.append('search', appliedSearch);
         }
 
         const response = await authenticatedFetch(`/api/bookings?${params.toString()}`, {
           cache: 'no-cache',
+          signal: controller.signal,
         });
 
         const data = await response.json();
+        if (controller.signal.aborted) return;
 
         if (data.success && Array.isArray(data.bookings)) {
           // Transform API data to match Booking interface
@@ -95,14 +111,17 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
           setTotalCount(data.total || transformedBookings.length);
         }
       } catch (error) {
-        console.error('[RecentBookings] Error fetching bookings:', error);
+        if (!controller.signal.aborted) {
+          console.error('[RecentBookings] Error fetching bookings:', error);
+        }
       } finally {
-        setIsLoading(false);
+        if (!controller.signal.aborted) setIsLoading(false);
       }
     };
 
     fetchBookings();
-  }, [currentPage, selectedDate, refreshKey, searchQuery]);
+    return () => controller.abort();
+  }, [currentPage, selectedDate, refreshKey, appliedSearch]);
 
   const handleVipToggle = useCallback(async (visitorId: string, newIsVip: boolean) => {
     setBookings(prev => prev.map(b => b.visitorId === visitorId ? { ...b, isVip: newIsVip } : b));
@@ -131,10 +150,10 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
     setCurrentPage(Math.max(1, Math.min(page, totalPages)));
   };
 
-  // Reset to page 1 when search query or date changes
-  useEffect(() => {
+  const handleDateChange = (date: Date | null) => {
+    setSelectedDate(date);
     setCurrentPage(1);
-  }, [searchQuery, selectedDate]);
+  };
 
   // Skeleton loader component
   const TableSkeleton = () => (
@@ -177,10 +196,10 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
         <div className="flex items-center gap-3 mb-4">
           <SearchBar value={searchQuery} onChange={setSearchQuery} />
           <div className="flex items-center gap-1">
-            <DatePicker value={selectedDate || new Date()} onChange={setSelectedDate} />
+            <DatePicker value={selectedDate || new Date()} onChange={handleDateChange} />
             {selectedDate && (
               <button
-                onClick={() => setSelectedDate(null)}
+                onClick={() => handleDateChange(null)}
                 className="p-1 text-[#9E9E9E] hover:text-[#616161] transition-colors"
                 aria-label="Clear date filter"
               >
