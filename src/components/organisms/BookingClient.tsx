@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { PUBLIC_BOOKING_WINDOW_DAYS, publicBookingWindow } from '@/lib/booking-window';
 import { motion, AnimatePresence } from 'framer-motion';
 import Image from 'next/image';
@@ -129,6 +129,7 @@ export function BookingClient() {
   const [step, setStep] = useState<Step>(1);
   const [heroIndex, setHeroIndex] = useState(0);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
+  const [calendarRevision, setCalendarRevision] = useState(0);
   const [calendarData, setCalendarData] = useState<Record<string, CalendarDay>>({});
   const [calendarLoading, setCalendarLoading] = useState(false);
   const [calendarError, setCalendarError] = useState('');
@@ -166,34 +167,33 @@ export function BookingClient() {
   }, []);
 
   // ── Fetch calendar data ────────────────────────────────────────────────────
-  const fetchCalendar = useCallback(async (month: Date) => {
-    setCalendarLoading(true);
-    setCalendarError('');
-    try {
-      const monthStr = format(month, 'yyyy-MM');
-      const res = await fetch(`/api/calendar?month=${monthStr}`, { cache: 'no-store' });
-      if (!res.ok) {
-        throw new Error('Availability request failed');
-      }
-      const data = await readApiJson<CalendarDay[]>(res);
-      if (!Array.isArray(data)) {
-        throw new Error('Availability response was invalid');
-      }
-      const map: Record<string, CalendarDay> = {};
-      data.forEach((d) => {
-        map[d.date] = d;
-      });
-      setCalendarData((prev) => ({ ...prev, ...map }));
-    } catch {
-      setCalendarError('Live availability could not be loaded. Please retry before selecting a date.');
-    } finally {
-      setCalendarLoading(false);
-    }
-  }, []);
-
+  const calendarMonthKey = format(calendarMonth, 'yyyy-MM');
+  const refreshCalendar = () => setCalendarRevision((revision) => revision + 1);
   useEffect(() => {
-    fetchCalendar(calendarMonth);
-  }, [calendarMonth, fetchCalendar]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Strict Mode discards its first effect before this microtask runs.
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      setCalendarLoading(true);
+      setCalendarError('');
+      try {
+        const res = await fetch(`/api/calendar?month=${calendarMonthKey}`, { cache: 'no-store', signal });
+        if (!res.ok) throw new Error('Availability request failed');
+        const data = await readApiJson<CalendarDay[]>(res);
+        if (!Array.isArray(data)) throw new Error('Availability response was invalid');
+        if (signal.aborted) return;
+        const map: Record<string, CalendarDay> = {};
+        data.forEach((day) => { map[day.date] = day; });
+        setCalendarData((prev) => ({ ...prev, ...map }));
+      } catch {
+        if (!signal.aborted) setCalendarError('Live availability could not be loaded. Please retry before selecting a date.');
+      } finally {
+        if (!signal.aborted) setCalendarLoading(false);
+      }
+    });
+    return () => controller.abort();
+  }, [calendarMonthKey, calendarRevision]);
 
   // ── Derived values ─────────────────────────────────────────────────────────
   const selectedDateStr = formData.date ? format(formData.date, 'yyyy-MM-dd') : null;
@@ -392,7 +392,7 @@ export function BookingClient() {
             adults: result.error ?? `Only ${result.available} seats are available`,
           }));
           setStep(1);
-          void fetchCalendar(calendarMonth);
+          refreshCalendar();
           requestAnimationFrame(() => {
             stepRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
           });
@@ -676,7 +676,7 @@ export function BookingClient() {
                               <p>{calendarError}</p>
                               <button
                                 type="button"
-                                onClick={() => void fetchCalendar(calendarMonth)}
+                                onClick={refreshCalendar}
                                 className="mt-2 font-semibold text-sanctuary-green underline underline-offset-2"
                               >
                                 Retry availability
@@ -686,11 +686,11 @@ export function BookingClient() {
                         </div>
                       )}
 
-                      {/* Selected date availability — appears after date selection */}
+                      {/* Keep the same animated card when the selected date changes. */}
                       <AnimatePresence>
                         {formData.date && selectedDateData && (
                           <motion.div
-                            key={selectedDateStr}
+                            key="selected-visit"
                             initial={{ opacity: 0, y: 8 }}
                             animate={{ opacity: 1, y: 0 }}
                             exit={{ opacity: 0, y: 4 }}
