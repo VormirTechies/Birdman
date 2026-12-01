@@ -1,221 +1,121 @@
-'use client';
-
-import { useState, useEffect } from 'react';
-import { CalendarCell } from './CalendarCell';
-import { toast } from 'sonner';
+import { useEffect, useState } from 'react';
 import { authenticatedFetch } from '@/lib/firebase/authenticated-fetch';
+import { CalendarCell } from './CalendarCell';
+import { getCalendarDayStatus, seatsLeftLabel } from './calendar-status';
 
 interface DayData {
   date: string;
   bookingCount: number;
   maxCapacity: number;
   isOpen: boolean;
-  startTime: string;
-  percentage: number;
 }
 
-interface CalendarGridProps {
+const weekDays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const monthFormatter = new Intl.DateTimeFormat('en-IN', { month: 'long', day: 'numeric', year: 'numeric' });
+
+function dateKey(date: Date) {
+  return [
+    date.getFullYear(),
+    String(date.getMonth() + 1).padStart(2, '0'),
+    String(date.getDate()).padStart(2, '0'),
+  ].join('-');
+}
+
+export function CalendarGrid({ currentMonth, selectedDate, onSelectDate, onDayClick }: {
   currentMonth: Date;
-  onDayClick: (date: string, dayData: DayData) => void;
-}
-
-/**
- * CalendarGrid Component
- * 
- * Renders the 7-column calendar grid (SUN-SAT)
- * Features:
- * - Fetches monthly booking stats from API
- * - Handles month state and data mapping
- * - Generates all days including padding for week alignment
- */
-export function CalendarGrid({ currentMonth, onDayClick }: CalendarGridProps) {
-  const [daysData, setDaysData] = useState<Record<string, DayData>>({});
-  const [loading, setLoading] = useState(true);
-
-  const weekDays = ['SUN', 'MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT'];
-  
-  // Helper to format date in local timezone as YYYY-MM-DD
-  const formatLocalDate = (date: Date): string => {
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
+  selectedDate?: string | null;
+  onSelectDate?: (date: string) => void;
+  onDayClick: (date: string) => void;
+}) {
+  const [result, setResult] = useState<{ days: Map<string, DayData> } | { error: true } | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const year = currentMonth.getFullYear();
+  const month = currentMonth.getMonth() + 1;
+  const leading = new Date(year, month - 1, 1).getDay();
+  const count = new Date(year, month, 0).getDate();
+  const slots = Math.ceil((leading + count) / 7) * 7;
+  const today = dateKey(new Date());
+  const days = result && 'days' in result ? result.days : null;
+  const selectedDay = days?.get(selectedDate ?? today) ?? days?.values().next().value;
+  const selectedStatus = selectedDay && getCalendarDayStatus({ ...selectedDay, isPast: selectedDay.date < today });
+  const selectDay = (key: string) => {
+    onSelectDate?.(key);
+    if (!window.matchMedia?.('(width < 40rem)').matches) onDayClick(key);
   };
-  
-  const today = formatLocalDate(new Date());
 
-  // Fetch monthly data whenever currentMonth changes
   useEffect(() => {
-    const fetchMonthData = async () => {
-      setLoading(true);
+    const controller = new AbortController();
+    // Defer dispatch so the discarded Strict Mode effect never sends a request.
+    queueMicrotask(async () => {
+      if (controller.signal.aborted) return;
       try {
-        const visibleMonths = [-1, 0, 1].map((offset) => {
-          const date = new Date(
-            currentMonth.getFullYear(),
-            currentMonth.getMonth() + offset,
-            1
-          );
-          return {
-            year: date.getFullYear(),
-            month: date.getMonth() + 1,
-          };
+        const response = await authenticatedFetch(`/api/calendar/month?year=${year}&month=${month}`, {
+          cache: 'no-store',
+          signal: controller.signal,
         });
-
-        const responses = await Promise.all(
-          visibleMonths.map(({ year, month }) =>
-            authenticatedFetch(`/api/calendar/month?year=${year}&month=${month}`, {
-              cache: 'no-store',
-            })
-          )
-        );
-
-        if (responses.some((response) => !response.ok)) {
-          throw new Error('Failed to fetch calendar data');
-        }
-
-        const monthsData = await Promise.all(responses.map((response) => response.json()));
-
-        // Convert array to map for quick lookup
-        const dataMap: Record<string, DayData> = {};
-        monthsData.forEach((data) => {
-          data.days.forEach((day: DayData) => {
-            dataMap[day.date] = day;
-          });
-        });
-
-        setDaysData(dataMap);
-      } catch (error) {
-        console.error('[CalendarGrid] Error fetching data:', error);
-        toast.error('Failed to load calendar data');
-      } finally {
-        setLoading(false);
+        if (!response.ok) throw new Error('Calendar request failed');
+        const data: { success: boolean; days: DayData[] } = await response.json();
+        if (!data.success || !Array.isArray(data.days)) throw new Error('Invalid calendar response');
+        if (!controller.signal.aborted) setResult({ days: new Map(data.days.map(day => [day.date, day])) });
+      } catch {
+        if (!controller.signal.aborted) setResult({ error: true });
       }
-    };
-
-    fetchMonthData();
-  }, [currentMonth]);
-
-  // Generate calendar grid days
-  const generateCalendarDays = () => {
-    const year = currentMonth.getFullYear();
-    const month = currentMonth.getMonth();
-
-    // First day of the month
-    const firstDay = new Date(year, month, 1);
-    const firstDayOfWeek = firstDay.getDay(); // 0 = Sunday, 6 = Saturday
-
-    // Last day of the month
-    const lastDay = new Date(year, month + 1, 0);
-    const lastDate = lastDay.getDate();
-
-    const days = [];
-
-    // Previous month padding
-    const prevMonth = new Date(year, month, 0);
-    const prevMonthLastDate = prevMonth.getDate();
-
-    for (let i = firstDayOfWeek - 1; i >= 0; i--) {
-      const date = new Date(year, month - 1, prevMonthLastDate - i);
-      days.push({
-        date,
-        isCurrentMonth: false,
-      });
-    }
-
-    // Current month days
-    for (let date = 1; date <= lastDate; date++) {
-      const day = new Date(year, month, date);
-      days.push({
-        date: day,
-        isCurrentMonth: true,
-      });
-    }
-
-    // Next month padding (to fill remaining slots)
-    const remainingSlots = 42 - days.length; // 6 rows × 7 columns = 42 cells
-    for (let date = 1; date <= remainingSlots; date++) {
-      const day = new Date(year, month + 1, date);
-      days.push({
-        date: day,
-        isCurrentMonth: false,
-      });
-    }
-
-    return days;
-  };
-
-  const calendarDays = generateCalendarDays();
-
-  if (loading) {
-    return (
-      <div className="space-y-2">
-        {/* Weekday Headers */}
-        <div className="grid grid-cols-7 bg-gray-300/50 border border-gray-300 rounded-t-md">
-          {weekDays.map((day) => (
-            <div
-              key={day}
-              className="text-center text-xs font-bold text-gray-600 uppercase py-2"
-            >
-              {day}
-            </div>
-          ))}
-        </div>
-
-        {/* Loading Skeleton */}
-        <div className="grid grid-cols-7 gap-1">
-          {Array.from({ length: 42 }).map((_, i) => (
-            <div
-              key={i}
-              className="h-24 md:h-28 lg:h-32 bg-gray-100 animate-pulse"
-            />
-          ))}
-        </div>
-      </div>
-    );
-  }
+    });
+    return () => controller.abort();
+  }, [year, month, attempt]);
 
   return (
-    <div className="">
-      {/* Weekday Headers */}
-      <div className="grid grid-cols-7 bg-gray-300/50 border border-gray-300 rounded-t-md">
-        {weekDays.map((day) => (
-          <div
-            key={day}
-            className="text-center text-xs font-bold text-gray-600 uppercase py-2"
-          >
-            {day}
+    <div aria-busy={result === null}>
+      <div className="grid grid-cols-7 gap-1 px-2 pt-1 sm:px-4">
+        {weekDays.map((day, index) => (
+          <div key={day} className={`py-2.5 text-center text-[0.68rem] font-semibold uppercase tracking-wider sm:text-xs ${index === 0 || index === 6 ? 'text-green-800' : 'text-[#263f35]'}`}>
+            <abbr title={day} className="no-underline">{day.slice(0, 3)}</abbr>
           </div>
         ))}
       </div>
-
-      {/* Calendar Grid */}
-      <div className="grid grid-cols-7 rounded-b-md">
-        {calendarDays.map((dayInfo, index) => {
-          const dateStr = formatLocalDate(dayInfo.date);
-          const dayData = daysData[dateStr];
-          const isPast = dateStr < today;
-          const isToday = dateStr === today;
-
-          return (
-            <CalendarCell
-              key={index}
-              date={dayInfo.date}
-              bookingCount={dayData?.bookingCount ?? 0}
-              maxCapacity={dayData?.maxCapacity ?? 100}
-              percentage={dayData?.percentage ?? 0}
-              isOpen={dayData?.isOpen ?? true}
-              isCurrentMonth={dayInfo.isCurrentMonth}
-              isToday={isToday}
-              isPast={isPast}
-              onClick={() => {
-                if (dayInfo.isCurrentMonth) {
-                  onDayClick(dateStr, dayData ?? { bookingCount: 0, maxCapacity: 100, percentage: 0, isOpen: true, startTime: '16:30:00' });
-                }
-              }}
-            />
-          );
-        })}
-      </div>
+      {result && 'error' in result ? (
+        <div className="grid min-h-56 place-content-center gap-2 px-4 text-center">
+          <p role="alert" className="text-sm font-medium text-red-800">Couldn’t load this month’s calendar.</p>
+          <button type="button" className="mx-auto min-h-10 rounded px-3 text-sm font-semibold text-green-800 underline" onClick={() => {
+            setResult(null);
+            setAttempt(value => value + 1);
+          }}>Retry</button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-7 gap-1 px-2 pb-3 sm:px-4">
+          {Array.from({ length: slots }, (_, index) => {
+            const day = index - leading + 1;
+            if (day < 1 || day > count) return <div key={`blank-${index}`} aria-hidden="true" className="min-h-11 rounded-lg bg-stone-50 sm:min-h-[5.25rem]" />;
+            const date = new Date(year, month - 1, day);
+            const key = dateKey(date);
+            const data = result?.days.get(key);
+            if (!data) return <div key={key} className="grid min-h-11 place-items-center bg-white text-sm text-stone-500 sm:block sm:min-h-20 sm:p-3 sm:text-xs">
+              {day}<span className="sr-only">{result ? ' — availability unavailable' : ' — loading'}</span>
+            </div>;
+            return <CalendarCell key={key} day={day} label={monthFormatter.format(date)} bookingCount={data.bookingCount}
+              maxCapacity={data.maxCapacity} isOpen={data.isOpen} isPast={key < today} isToday={key === today}
+              isSelected={selectedDate === key} onClick={() => selectDay(key)} />;
+          })}
+        </div>
+      )}
+      {selectedDay && selectedStatus && (
+        <section aria-label="Selected day" className="mx-2 mb-3 rounded-xl border border-stone-200 bg-stone-50 p-3 sm:hidden">
+          <div aria-live="polite" className="flex flex-wrap items-start justify-between gap-2">
+            <h3 className="font-serif text-base font-bold text-[#123127]">
+              {monthFormatter.format(new Date(`${selectedDay.date}T12:00:00`))}
+            </h3>
+            <span className={`rounded-md px-2 py-1 text-xs font-semibold text-[#123127] ${selectedStatus.background}`}>
+              {selectedStatus.label}
+            </span>
+            <p className="w-full font-serif text-2xl font-bold leading-tight text-green-900">{seatsLeftLabel(selectedStatus.availableSeats)}</p>
+            <p className="w-full text-sm text-stone-700">{selectedDay.bookingCount} of {selectedDay.maxCapacity} seats booked</p>
+          </div>
+          <button type="button" onClick={() => onDayClick(selectedDay.date)}
+            className="mt-3 min-h-11 w-full rounded-lg bg-green-800 px-3 text-sm font-semibold text-white hover:bg-green-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-green-800">
+            View day details
+          </button>
+        </section>
+      )}
     </div>
   );
 }

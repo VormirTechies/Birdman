@@ -3,6 +3,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { DayDetailsModal } from '@/app/admin/calendar/_components/DayDetailsModal';
 
+vi.mock('@/lib/firebase/authenticated-fetch', () => ({
+  authenticatedFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
+}));
+
 // Mock custom components
 vi.mock('@/app/admin/_components/Toggle', () => ({
   Toggle: ({ checked, onChange, label }: any) => (
@@ -368,7 +372,7 @@ describe('DayDetailsModal', () => {
     );
 
     await waitFor(() => {
-      expect(toast.error).toHaveBeenCalledWith('Failed to load day details');
+      expect(toast.error).toHaveBeenCalledWith('Network error');
     });
   });
 

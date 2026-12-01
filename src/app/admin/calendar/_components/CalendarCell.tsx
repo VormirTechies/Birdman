@@ -1,117 +1,42 @@
-'use client';
-
-import { Ban, Feather } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { getCalendarDayStatus, seatsLeftLabel } from './calendar-status';
 
 interface CalendarCellProps {
-  date: Date;
+  day: number;
+  label: string;
   bookingCount: number;
   maxCapacity: number;
-  percentage: number;
   isOpen: boolean;
-  isCurrentMonth: boolean;
   isToday: boolean;
   isPast: boolean;
+  isSelected?: boolean;
   onClick: () => void;
 }
 
-/**
- * CalendarCell Component
- * 
- * Individual date cell in the calendar grid
- * Features:
- * - Color-coded by capacity (white: 0, light green: 1-70%, dark green: 71-100%)
- * - Feather icon for booking count indicator
- * - Mini progress bar
- * - Click to open day details modal
- */
-export function CalendarCell({
-  date,
-  bookingCount,
-  maxCapacity,
-  percentage,
-  isOpen,
-  isCurrentMonth,
-  isToday,
-  isPast,
-  onClick,
-}: CalendarCellProps) {
-  const day = date.getDate();
-  const isDisabled = isPast || !isOpen;
-
-  // Determine background color based on capacity
-  const getCellBackground = () => {
-    if (isDisabled) return 'bg-gray-300';
-    if (bookingCount === 0) return 'bg-white';
-    if (percentage <= 70) return 'bg-green-100';
-    return 'bg-green-700';
-  };
-
-  // Text color for readability
-  const getTextColor = () => {
-    if (isDisabled) return 'text-gray-500';
-    if (percentage > 70) return 'text-white';
-    return 'text-gray-900';
-  };
+export function CalendarCell({ day, label, bookingCount, maxCapacity, isOpen, isToday, isPast, isSelected, onClick }: CalendarCellProps) {
+  const status = getCalendarDayStatus({ bookingCount, maxCapacity, isOpen, isPast });
+  const seatsLeft = seatsLeftLabel(status.availableSeats);
 
   return (
     <button
+      type="button"
       onClick={onClick}
-      disabled={!isCurrentMonth}
+      aria-current={isToday ? 'date' : undefined}
+      aria-label={`${label}, ${status.label}, ${bookingCount} of ${maxCapacity} seats booked, ${seatsLeft}`}
       className={cn(
-        'relative h-24 md:h-28 lg:h-32 p-2 md:p-3 border border-gray-200 transition-all',
-        'flex flex-col items-start justify-between',
-        'hover:shadow-md',
-        getCellBackground(),
-        isCurrentMonth ? 'cursor-pointer' : 'cursor-default opacity-50',
-        // isToday && 'ring-2 ring-blue-500',
-        !isCurrentMonth && 'pointer-events-none'
+        'relative flex min-h-11 min-w-0 flex-col items-center justify-center gap-1 rounded-lg text-left text-[#123127] transition-[filter] hover:brightness-95 focus-visible:z-10 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-stone-800 sm:min-h-[5.25rem] sm:items-start sm:justify-start sm:p-2.5 lg:p-3',
+        status.background,
+        isSelected && !isToday ? 'ring-2 ring-inset ring-stone-800' : isToday && 'ring-1 ring-inset ring-green-700'
       )}
-      suppressHydrationWarning
     >
-      {/* Date Number */}
-      <span 
-        className={cn(
-          'text-lg md:text-xl font-bold',
-          getTextColor()
-        )}
-      >
-        {day}
+      <span className="text-sm font-bold tabular-nums sm:text-lg">{day}</span>
+      <span aria-hidden="true" className="hidden w-full min-w-0 gap-1 break-words sm:grid">
+        <span className="text-xs font-medium tabular-nums lg:text-sm">{seatsLeft}</span>
+        {(status.key === 'full' || status.key === 'unavailable') && <span className="text-xs text-stone-700">{status.label}</span>}
+        {status.key === 'filling' && <span className="h-1 w-full overflow-hidden rounded-full bg-black/10">
+          <span className="block h-full rounded-full bg-green-700" style={{ width: `${status.capacityUsed}%` }} />
+        </span>}
       </span>
-
-      {/* Bottom Section: Booking Count */}
-      {!isDisabled && (
-        <div className="w-full flex items-center justify-between mt-auto">
-          {/* Booking Count with Feather Icon */}
-          {bookingCount > 0 && (
-            <div className="flex items-center gap-1">
-              <span className={cn('text-sm md:text-base font-bold', getTextColor())}>
-                {bookingCount}
-              </span>
-              <Feather 
-                className={cn('h-3 w-3 md:h-4 md:w-4', getTextColor())} 
-                strokeWidth={2}
-              />
-            </div>
-          )}
-          
-          {/* Capacity Indicator for Full/Almost Full */}
-          {percentage >= 90 && (
-            <span className={cn('text-xs md:text-sm font-medium', getTextColor())}>
-              {bookingCount}/{maxCapacity}
-            </span>
-          )}
-        </div>
-      )}
-
-      {/* Disabled Overlay */}
-      {isCurrentMonth && isDisabled && (
-        <div className="flex items-center justify-center">
-          <span className="text-lg md:text-lg text-gray-400">
-            <Ban className="h-5 w-5" />
-          </span>
-        </div>
-      )}
     </button>
   );
 }
