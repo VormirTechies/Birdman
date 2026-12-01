@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
   Users,
   Lock,
@@ -320,28 +320,32 @@ export default function ProfilePage() {
   const [search, setSearch] = useState('');
   const [allUsers, setAllUsers] = useState<AdminUser[]>([]);
   const [loading, setLoading] = useState(true);
+  const [usersRevision, setUsersRevision] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [createUserOpen, setCreateUserOpen] = useState(false);
 
-  const fetchUsers = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await authenticatedFetch('/api/admin/users', { cache: 'no-store' });
-      if (res.ok) {
-        const data = (await res.json()) as { users: AdminUser[] };
-        setAllUsers(data.users ?? []);
-      }
-    } catch {
-      // silently fail — empty state shown
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
   useEffect(() => {
-    fetchUsers();
-  }, [fetchUsers]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Let Strict Mode discard its first effect before starting a request.
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      setLoading(true);
+      try {
+        const res = await authenticatedFetch('/api/admin/users', { cache: 'no-store', signal });
+        if (res.ok) {
+          const data = (await res.json()) as { users: AdminUser[] };
+          if (!signal.aborted) setAllUsers(data.users ?? []);
+        }
+      } catch {
+        // Preserve the existing list if a refresh fails.
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    });
+    return () => controller.abort();
+  }, [usersRevision]);
 
   // Client-side filtering
   const filtered = useMemo(() => {
@@ -352,10 +356,10 @@ export default function ProfilePage() {
     );
   }, [allUsers, search]);
 
-  // Reset to page 1 whenever search changes
-  useEffect(() => {
+  function handleSearchChange(value: string) {
+    setSearch(value);
     setPage(1);
-  }, [search]);
+  }
 
   // Paginated slice for desktop table
   const paginatedUsers = useMemo(() => {
@@ -439,7 +443,7 @@ export default function ProfilePage() {
             page={page}
             pageSize={pageSize}
             search={search}
-            onSearch={setSearch}
+            onSearch={handleSearchChange}
             onPageChange={setPage}
             onPageSizeChange={setPageSize}
             loading={loading}
@@ -451,7 +455,7 @@ export default function ProfilePage() {
             <div className="bg-white rounded-2xl px-4 py-3 shadow-sm border border-[#F0F0F0]">
               <SearchBar
                 value={search}
-                onChange={setSearch}
+                onChange={handleSearchChange}
                 placeholder="Search by name or email…"
                 id="profile-search-mobile"
                 name="profile-search-mobile"
@@ -477,7 +481,7 @@ export default function ProfilePage() {
       <CreateUserDialog
         open={createUserOpen}
         onOpenChange={setCreateUserOpen}
-        onCreated={fetchUsers}
+        onCreated={() => setUsersRevision((revision) => revision + 1)}
       />
     </div>
   );
