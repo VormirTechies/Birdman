@@ -1,11 +1,10 @@
 'use client';
 
-import { useState, useMemo, useEffect, useCallback } from 'react';
-import { ChevronLeft, ChevronRight, MoreHorizontal, X, User, Baby, Star, StarOff, Crown } from 'lucide-react';
+import { useState, useEffect, useCallback } from 'react';
+import { ChevronLeft, ChevronRight, X, User, Baby, Star, StarOff, Crown } from 'lucide-react';
 import { toast } from 'sonner';
 import { SearchBar } from './SearchBar';
 import { DatePicker } from './DatePicker';
-import { BookingsTable } from './BookingsTable';
 import { BookingsList } from './BookingsList';
 import type { Booking } from './BookingsTable';
 import { formatLocalDate } from '@/lib/utils';
@@ -16,48 +15,56 @@ interface RecentBookingsProps {
 }
 
 const ITEMS_PER_PAGE = 5;
+const FIRST_PAGE = { page: 1, cursors: [null] as (string | null)[] };
 
 export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDate, setSelectedDate] = useState<Date | null>(null);
-  const [currentPage, setCurrentPage] = useState(1);
+  const [navigation, setNavigation] = useState({ ...FIRST_PAGE, search: '' });
   const [bookings, setBookings] = useState<Booking[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [isLoading, setIsLoading] = useState(false);
+  const [pagination, setPagination] = useState({ hasMore: false, nextCursor: null as string | null });
+  const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const { page: currentPage, search, cursors } = navigation;
+  const date = selectedDate ? formatLocalDate(selectedDate) : null;
+  const cursor = cursors[currentPage - 1];
+  const searchPending = searchQuery.trim() !== search;
+  const loading = isLoading || searchPending;
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      const trimmed = searchQuery.trim();
+      setNavigation((previous) => previous.search === trimmed ? previous : { ...FIRST_PAGE, search: trimmed });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   // Fetch bookings from API with server-side pagination
   useEffect(() => {
-    const fetchBookings = async () => {
+    if (searchPending) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
       setIsLoading(true);
+      setLoadError(false);
       try {
-        const today = formatLocalDate(new Date());
-        const params = new URLSearchParams({
-          limit: ITEMS_PER_PAGE.toString(),
-          offset: ((currentPage - 1) * ITEMS_PER_PAGE).toString(),
-          status: 'confirmed', // Only show confirmed bookings (not completed/cancelled)
-        });
-
-        // Add date filter if selected, otherwise show upcoming bookings
-        if (selectedDate) {
-          const dateStr = formatLocalDate(selectedDate);
-          params.append('date', dateStr);
-        } else {
-          // Only show today and upcoming bookings when no specific date is selected
-          params.append('minDate', today);
-        }
-
-        // Add search filter (server-side)
-        if (searchQuery) {
-          params.append('search', searchQuery);
-        }
-
-        const response = await authenticatedFetch(`/api/bookings?${params.toString()}`, {
-          cache: 'no-cache',
-        });
+        // Preserve the shared endpoint's existing substring search behavior.
+        const params = search ? new URLSearchParams({
+          search, status: 'confirmed', limit: String(ITEMS_PER_PAGE),
+          offset: String((currentPage - 1) * ITEMS_PER_PAGE),
+        }) : new URLSearchParams();
+        if (date) params.set('date', date);
+        else if (search) params.set('minDate', formatLocalDate(new Date()));
+        if (!search && cursor) params.set('cursor', cursor);
+        const path = search ? '/api/bookings' : '/api/admin/bookings/dashboard';
+        const response = await authenticatedFetch(`${path}${params.size ? `?${params}` : ''}`, { cache: 'no-store', signal });
 
         const data = await response.json();
 
-        if (data.success && Array.isArray(data.bookings)) {
+        if (signal.aborted) return;
+        if (response.ok && data.success && Array.isArray(data.bookings)) {
           // Transform API data to match Booking interface
           const transformedBookings: Booking[] = data.bookings.map(
             (booking: Record<string, unknown>) => {
@@ -72,7 +79,7 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
                 mobile: String(booking.phone ?? ''),
                 email: String(booking.email ?? ''),
                 checkInDate: new Date(
-                  String(booking.booking_date ?? booking.bookingDate ?? '')
+                  `${String(booking.booking_date ?? booking.bookingDate ?? '')}T00:00:00`
                 ),
                 adults: Number(booking.adults ?? 1),
                 children: Number(booking.children ?? 0),
@@ -92,17 +99,20 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
           );
 
           setBookings(transformedBookings);
-          setTotalCount(data.total || transformedBookings.length);
-        }
+          const nextCursor = typeof data.nextCursor === 'string' ? data.nextCursor : null;
+          setPagination({ nextCursor, hasMore: search ? Number(data.total) > currentPage * ITEMS_PER_PAGE : nextCursor !== null });
+        } else throw new Error('Invalid bookings response');
       } catch (error) {
-        console.error('[RecentBookings] Error fetching bookings:', error);
+        if (!signal.aborted) {
+          console.error('[RecentBookings] Error fetching bookings:', error);
+          setLoadError(true);
+        }
       } finally {
-        setIsLoading(false);
+        if (!signal.aborted) setIsLoading(false);
       }
-    };
-
-    fetchBookings();
-  }, [currentPage, selectedDate, refreshKey, searchQuery]);
+    });
+    return () => controller.abort();
+  }, [currentPage, cursor, date, refreshKey, retry, search, searchPending]);
 
   const handleVipToggle = useCallback(async (visitorId: string, newIsVip: boolean) => {
     setBookings(prev => prev.map(b => b.visitorId === visitorId ? { ...b, isVip: newIsVip } : b));
@@ -120,24 +130,29 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
     }
   }, []);
 
-  // All filtering is now server-side, no client-side filtering needed
-  const totalPages = Math.ceil(totalCount / ITEMS_PER_PAGE);
-  const totalEntries = totalCount;
   const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
-  const endIndex = Math.min(startIndex + ITEMS_PER_PAGE, totalEntries);
   const paginatedBookings = bookings;
 
-  const handlePageChange = (page: number) => {
-    setCurrentPage(Math.max(1, Math.min(page, totalPages)));
-  };
+  function selectDate(value: Date | null) {
+    const nextDate = value ? formatLocalDate(value) : null;
+    if (nextDate === date) return;
+    setIsLoading(true);
+    setSelectedDate(value);
+    setNavigation((previous) => ({ ...previous, ...FIRST_PAGE }));
+  }
 
-  // Reset to page 1 when search query or date changes
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, selectedDate]);
+  function changePage(direction: -1 | 1) {
+    if (loading || (direction === -1 ? currentPage === 1 : loadError || !pagination.hasMore)) return;
+    setIsLoading(true);
+    setNavigation((previous) => ({
+      ...previous, page: previous.page + direction,
+      cursors: direction === 1 && !search
+        ? [...previous.cursors.slice(0, previous.page), pagination.nextCursor]
+        : previous.cursors,
+    }));
+  }
 
-  // Skeleton loader component
-  const TableSkeleton = () => (
+  const renderTableSkeleton = () => (
     <>
       {[...Array(ITEMS_PER_PAGE)].map((_, i) => (
         <tr key={i} className="border-b border-[#E0E0E0] last:border-0">
@@ -177,10 +192,10 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
         <div className="flex items-center gap-3 mb-4">
           <SearchBar value={searchQuery} onChange={setSearchQuery} />
           <div className="flex items-center gap-1">
-            <DatePicker value={selectedDate || new Date()} onChange={setSelectedDate} />
+          <DatePicker value={selectedDate || new Date()} onChange={selectDate} />
             {selectedDate && (
               <button
-                onClick={() => setSelectedDate(null)}
+                onClick={() => selectDate(null)}
                 className="p-1 text-[#9E9E9E] hover:text-[#616161] transition-colors"
                 aria-label="Clear date filter"
               >
@@ -190,7 +205,16 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
           </div>
         </div>
 
-        {paginatedBookings.length === 0 && !isLoading ? (
+        {loadError && !loading ? (
+          <div role="alert" className="py-8 text-center text-sm">
+            <p>Unable to load bookings.</p>
+            <button type="button" className="mt-2 font-semibold text-green-800 underline" onClick={() => {
+              setIsLoading(true);
+              setNavigation((previous) => ({ ...previous, ...FIRST_PAGE }));
+              setRetry((value) => value + 1);
+            }}>Retry from first page</button>
+          </div>
+        ) : paginatedBookings.length === 0 && !loading ? (
           <div className="text-center py-12">
             <p className="text-[#616161]">No upcoming bookings found</p>
           </div>
@@ -223,8 +247,8 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
                     </tr>
                   </thead>
                   <tbody>
-                    {isLoading ? (
-                      <TableSkeleton />
+                    {loading ? (
+                      renderTableSkeleton()
                     ) : (
                       paginatedBookings.map((booking) => {
                         const avatarColors: Record<string, { bg: string; text: string }> = {
@@ -302,7 +326,7 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
 
             {/* Mobile: List/Cards */}
             <div className="lg:hidden">
-              {isLoading ? (
+              {loading ? (
                 <div className="space-y-3">
                   {[...Array(ITEMS_PER_PAGE)].map((_, i) => (
                     <div key={i} className="p-4 border border-[#E0E0E0] rounded-xl">
@@ -330,13 +354,13 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
           className="text-xs md:text-sm font-medium text-[#424242]"
           style={{ fontFamily: 'var(--font-work-sans, Work Sans, sans-serif)' }}
         >
-          {startIndex + 1} to {endIndex} of {totalEntries}
+          {!loading && !loadError && bookings.length > 0 ? `${startIndex + 1} to ${startIndex + bookings.length}` : `Page ${currentPage}`}
         </p>
 
         <div className="flex items-center gap-1">
           <button
-            onClick={() => handlePageChange(currentPage - 1)}
-            disabled={currentPage === 1}
+            onClick={() => changePage(-1)}
+            disabled={loading || currentPage === 1}
             className="p-2 rounded-lg hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             aria-label="Previous page"
             suppressHydrationWarning
@@ -344,44 +368,11 @@ export function RecentBookings({ refreshKey }: RecentBookingsProps = {}) {
             <ChevronLeft className="w-5 h-5 text-[#616161]" />
           </button>
 
-          {Array.from({ length: Math.min(3, totalPages) }, (_, i) => {
-            let pageNum: number;
-            if (totalPages <= 3) {
-              pageNum = i + 1;
-            } else if (currentPage === 1) {
-              pageNum = i + 1;
-            } else if (currentPage === totalPages) {
-              pageNum = totalPages - 2 + i;
-            } else {
-              pageNum = currentPage - 1 + i;
-            }
-
-            return (
-              <button
-                key={pageNum}
-                onClick={() => handlePageChange(pageNum)}
-                className={`min-w-9 h-9 px-3 rounded-lg text-sm font-semibold transition-colors ${
-                  currentPage === pageNum
-                    ? 'bg-[#2E7D32] text-white'
-                    : 'text-[#616161] hover:bg-white'
-                }`}
-                style={{ fontFamily: 'var(--font-work-sans, Work Sans, sans-serif)' }}
-                suppressHydrationWarning
-              >
-                {pageNum}
-              </button>
-            );
-          })}
-
-          {totalPages > 3 && currentPage < totalPages - 1 && (
-            <div className="px-2">
-              <MoreHorizontal className="w-5 h-5 text-[#616161]" />
-            </div>
-          )}
+          <span aria-current="page" className="px-3 text-sm font-semibold">{currentPage}</span>
 
           <button
-            onClick={() => handlePageChange(currentPage + 1)}
-            disabled={currentPage === totalPages}
+            onClick={() => changePage(1)}
+            disabled={loading || loadError || !pagination.hasMore}
             className="p-2 rounded-lg hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
             aria-label="Next page"
             suppressHydrationWarning
