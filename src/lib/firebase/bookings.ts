@@ -31,6 +31,7 @@ import {
   isPastBookingDate,
 } from '@/lib/firebase/booking-capacity';
 import { bookingDocumentFromInput, toAdminBooking } from '@/lib/firebase/booking-mappers';
+import { bookingSearchIndexFields, BOOKING_SEARCH_INDEX_VERSION } from './booking-search-index';
 import {
   bookingMutationSchema,
   BOOKING_SCHEMA_VERSION,
@@ -359,7 +360,7 @@ export async function createFirestoreBooking(
       { merge: true }
     );
     setDayCapacity(transaction, dayReference, confirmedGuests, now);
-    transaction.create(bookingReference, booking);
+    transaction.create(bookingReference, { ...booking, ...bookingSearchIndexFields(booking) });
     return booking;
   });
 
@@ -469,7 +470,12 @@ export async function updateFirestoreBooking(
     setDayCapacity(transaction, oldDayReference, oldGuests, now);
     if (!sameDay) setDayCapacity(transaction, nextDayReference, targetGuests, now);
 
-    transaction.update(bookingReference, next);
+    const needsSearchIndex = bookingSnapshot.get('visitorName') !== next.visitorName ||
+      bookingSnapshot.get('email') !== next.email || bookingSnapshot.get('phone') !== next.phone ||
+      bookingSnapshot.get('bookingSearchIndexVersion') !== BOOKING_SEARCH_INDEX_VERSION;
+    transaction.update(bookingReference, needsSearchIndex
+      ? { ...next, ...bookingSearchIndexFields(next) }
+      : next);
     return next;
   });
 

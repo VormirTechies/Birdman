@@ -4,24 +4,11 @@ import { cn, formatLocalDate } from '@/lib/utils';
 import { format } from 'date-fns';
 import { ChevronLeft, ChevronRight, User, Baby, Crown, Star, StarOff } from 'lucide-react';
 import { Select } from '@/app/admin/_components/Select';
+import type { BookingHistoryRow } from '@/lib/booking-history-row';
 
 const FONT = 'var(--font-work-sans, Work Sans, sans-serif)';
 
-export interface HistoryBooking {
-  id: string;
-  visitorName: string;
-  phone: string;
-  email: string | null;
-  adults: number;
-  children: number;
-  numberOfGuests: number; // Deprecated
-  bookingDate: string;
-  bookingTime: string;
-  visited: boolean;
-  status: string;
-  isVip?: boolean;
-  visitorId?: string;
-}
+export type HistoryBooking = BookingHistoryRow;
 
 function getVisitedStatus(booking: HistoryBooking): 'visited' | 'no-show' | 'upcoming' {
   if (booking.visited) return 'visited';
