@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { HistoryToolbar, type VisitedFilter, type SortBy, type SortDir } from './_components/HistoryToolbar';
 import { HistoryTable, type HistoryBooking } from './_components/HistoryTable';
 import { HistoryCard } from './_components/HistoryCard';
@@ -19,42 +19,27 @@ function useDebounce<T>(value: T, delay: number): T {
 }
 
 // ─── API Response Shape ───────────────────────────────────────────────────────
-interface ApiBooking {
-  id: string;
-  visitor_name?: string;
-  visitorName?: string;
-  phone: string;
-  email: string | null;
-  adults?: number;
-  children?: number;
-  number_of_guests?: number;
-  numberOfGuests?: number;
-  booking_date?: string;
-  bookingDate?: string;
-  booking_time?: string;
-  bookingTime?: string;
-  visited: boolean;
-  status: string;
-  visitor?: { id?: string; isVip?: boolean } | null;
+const HISTORY_ENDPOINT = '/api/admin/bookings/history';
+const DESKTOP_QUERY = '(min-width: 64rem)';
+const MOBILE_PAGE_SIZE = 20;
+const EMPTY_ROWS: HistoryBooking[] = [];
+
+function subscribeViewport(callback: () => void) {
+  const query = window.matchMedia(DESKTOP_QUERY);
+  query.addEventListener('change', callback);
+  return () => query.removeEventListener('change', callback);
 }
 
-function normalise(b: ApiBooking): HistoryBooking {
-  return {
-    id: b.id,
-    visitorName: b.visitor_name ?? b.visitorName ?? '',
-    phone: b.phone,
-    email: b.email,
-    adults: b.adults ?? 1,
-    children: b.children ?? 0,
-    numberOfGuests: b.number_of_guests ?? b.numberOfGuests ?? 1,
-    bookingDate: b.booking_date ?? b.bookingDate ?? '',
-    bookingTime: b.booking_time ?? b.bookingTime ?? '00:00',
-    visited: b.visited,
-    status: b.status,
-    isVip: b.visitor?.isVip ?? false,
-    visitorId: b.visitor?.id ?? undefined,
-  };
+function getViewport() {
+  return window.matchMedia(DESKTOP_QUERY).matches ? 'desktop' as const : 'mobile' as const;
 }
+
+const getServerViewport = (): 'unknown' => 'unknown';
+
+type HistoryResponse = { success: true; bookings: HistoryBooking[]; total: number } | { success: false };
+type HistoryResult = {
+  scope: string; requestUrl: string; rows: HistoryBooking[]; total: number; hasMore: boolean; failed?: true;
+};
 
 // ─── Build URL params ─────────────────────────────────────────────────────────
 function buildParams(opts: {
@@ -63,8 +48,6 @@ function buildParams(opts: {
   visitedFilter: VisitedFilter;
   sortBy: SortBy;
   sortDir: SortDir;
-  limit: number;
-  offset: number;
 }): URLSearchParams {
   const p = new URLSearchParams();
   if (opts.search.length >= 2) p.set('search', opts.search);
@@ -72,8 +55,6 @@ function buildParams(opts: {
   if (opts.visitedFilter !== 'all') p.set('visitedFilter', opts.visitedFilter);
   p.set('sortBy', opts.sortBy);
   p.set('sortDir', opts.sortDir);
-  p.set('limit', String(opts.limit));
-  p.set('offset', String(opts.offset));
   return p;
 }
 
@@ -87,156 +68,91 @@ export default function HistoryPage() {
   const [visitedFilter, setVisitedFilter] = useState<VisitedFilter>('all');
   const [sortBy, setSortBy] = useState<SortBy>('date');
   const [sortDir, setSortDir] = useState<SortDir>('desc');
-  const debouncedSearch = useDebounce(search, 300);
+  const debouncedSearch = useDebounce(search, 450);
 
-  // ─ Desktop pagination state ─
-  const [page, setPage] = useState(1);
+  const viewport = useSyncExternalStore(subscribeViewport, getViewport, getServerViewport);
   const [pageSize, setPageSize] = useState(10);
-  const [desktopData, setDesktopData] = useState<HistoryBooking[]>([]);
-  const [total, setTotal] = useState(0);
-  const [desktopLoading, setDesktopLoading] = useState(false);
-
-  // ─ Mobile infinite scroll state ─
-  const [mobileData, setMobileData] = useState<HistoryBooking[]>([]);
-  const [mobileLoading, setMobileLoading] = useState(false);
-  const [mobileLoadingMore, setMobileLoadingMore] = useState(false);
-  const mobileOffsetRef = useRef(0);
-  const hasMoreRef = useRef(true);
-  const isFetchingRef = useRef(false);
+  const [pageSelection, setPageSelection] = useState({ scope: '', page: 1, offset: 0 });
+  const [result, setResult] = useState<HistoryResult | null>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
-  const MOBILE_PAGE_SIZE = 20;
 
-  // ─────────────────────────────────────────────────────────────────────────
-  // Desktop fetch — refetches when any filter/sort/page/pageSize changes
-  // ─────────────────────────────────────────────────────────────────────────
+  const filters = buildParams({ search: debouncedSearch, date, visitedFilter, sortBy, sortDir });
+  const scope = `${viewport}:${filters}`;
+  if (pageSelection.scope !== scope) {
+    setPageSelection({ scope, page: 1, offset: 0 });
+  }
+  const page = pageSelection.scope === scope ? pageSelection.page : 1;
+  const offset = viewport === 'mobile'
+    ? (pageSelection.scope === scope ? pageSelection.offset : 0)
+    : (page - 1) * pageSize;
+  filters.set('limit', String(viewport === 'mobile' ? MOBILE_PAGE_SIZE : pageSize));
+  filters.set('offset', String(offset));
+  const requestUrl = `${HISTORY_ENDPOINT}?${filters}`;
+
+  const scopedResult = result?.scope === scope ? result : null;
+  const pending = !scopedResult || scopedResult.requestUrl !== requestUrl;
+  const total = scopedResult?.total ?? 0;
+  const rows = scopedResult?.rows ?? EMPTY_ROWS;
+  const mobileRows = viewport === 'mobile' ? rows : EMPTY_ROWS;
+  const mobileLoading = viewport === 'unknown' || (pending && offset === 0);
+  const mobileLoadingMore = viewport === 'mobile' && pending && offset > 0;
+  const canLoadMore = viewport === 'mobile' && !pending && scopedResult?.hasMore === true;
+
   useEffect(() => {
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) return; // skip on mobile
-
-    const params = buildParams({
-      search: debouncedSearch,
-      date,
-      visitedFilter,
-      sortBy,
-      sortDir,
-      limit: pageSize,
-      offset: (page - 1) * pageSize,
-    });
-
-    let cancelled = false;
-    setDesktopLoading(true);
-    authenticatedFetch(`/api/bookings?${params.toString()}`)
-      .then((r) => r.json())
-      .then((data) => {
-        if (cancelled) return;
-        if (data.success) {
-          setDesktopData((data.bookings as ApiBooking[]).map(normalise));
-          setTotal(data.total ?? data.pagination?.total ?? 0);
-        }
-      })
-      .catch(console.error)
-      .finally(() => { if (!cancelled) setDesktopLoading(false); });
-
-    return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, date, visitedFilter, sortBy, sortDir, page, pageSize]);
-
-  // ─────────────────────────────────────────────────────────────────────────
-  // Mobile: reset + initial load when filters change
-  // ─────────────────────────────────────────────────────────────────────────
-  const fetchMobileReset = useCallback(async () => {
-    if (isFetchingRef.current) return;
-    isFetchingRef.current = true;
-    setMobileLoading(true);
-    mobileOffsetRef.current = 0;
-    hasMoreRef.current = true;
-
-    const params = buildParams({
-      search: debouncedSearch,
-      date,
-      visitedFilter,
-      sortBy,
-      sortDir,
-      limit: MOBILE_PAGE_SIZE,
-      offset: 0,
-    });
-
-    try {
-      const res = await authenticatedFetch(`/api/bookings?${params.toString()}`);
-      const data = await res.json();
-      if (data.success) {
-        const items = (data.bookings as ApiBooking[]).map(normalise);
-        setMobileData(items);
-        setTotal(data.total ?? data.pagination?.total ?? 0);
-        mobileOffsetRef.current = items.length;
-        hasMoreRef.current = items.length < (data.total ?? 0);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      isFetchingRef.current = false;
-      setMobileLoading(false);
-    }
-  }, [debouncedSearch, date, visitedFilter, sortBy, sortDir]);
-
-  const fetchMobileMore = useCallback(async () => {
-    if (isFetchingRef.current || !hasMoreRef.current) return;
-    isFetchingRef.current = true;
-    setMobileLoadingMore(true);
-
-    const params = buildParams({
-      search: debouncedSearch,
-      date,
-      visitedFilter,
-      sortBy,
-      sortDir,
-      limit: MOBILE_PAGE_SIZE,
-      offset: mobileOffsetRef.current,
-    });
-
-    try {
-      const res = await authenticatedFetch(`/api/bookings?${params.toString()}`);
-      const data = await res.json();
-      if (data.success) {
-        const items = (data.bookings as ApiBooking[]).map(normalise);
-        setMobileData((prev) => {
-          const seen = new Set(prev.map((b) => b.id));
-          return [...prev, ...items.filter((b) => !seen.has(b.id))];
+    if (viewport === 'unknown') return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    // Strict Mode cleans up the first setup before this microtask executes.
+    queueMicrotask(async () => {
+      if (signal.aborted) return;
+      try {
+        const response = await authenticatedFetch(requestUrl, { signal });
+        const data = await response.json() as HistoryResponse;
+        if (!response.ok || !data.success) throw new Error('Unable to load booking history.');
+        if (signal.aborted) return;
+        setResult((previous) => {
+          const existing = viewport === 'mobile' && offset > 0 && previous?.scope === scope
+            ? previous.rows : EMPTY_ROWS;
+          const seen = new Set(existing.map((row) => row.id));
+          return {
+            scope, requestUrl, total: data.total,
+            hasMore: data.bookings.length === MOBILE_PAGE_SIZE && offset + data.bookings.length < data.total,
+            rows: [...existing, ...data.bookings.filter((row) => !seen.has(row.id))],
+          };
         });
-        mobileOffsetRef.current += items.length;
-        hasMoreRef.current = items.length === MOBILE_PAGE_SIZE;
+      } catch (error) {
+        if (signal.aborted) return;
+        console.error(error);
+        setResult((previous) => ({
+          scope, requestUrl, failed: true, hasMore: false,
+          rows: viewport === 'mobile' && offset > 0 && previous?.scope === scope
+            ? previous.rows : EMPTY_ROWS,
+          total: previous?.scope === scope ? previous.total : 0,
+        }));
       }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      isFetchingRef.current = false;
-      setMobileLoadingMore(false);
-    }
-  }, [debouncedSearch, date, visitedFilter, sortBy, sortDir]);
+    });
+    return () => controller.abort();
+  }, [viewport, scope, requestUrl, offset]);
 
-  // Reset mobile list when filters change
-  useEffect(() => {
-    fetchMobileReset();
-  }, [fetchMobileReset]);
-
-  // IntersectionObserver for infinite scroll (sentinel always in DOM)
   useEffect(() => {
     const sentinel = sentinelRef.current;
-    if (!sentinel) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting) fetchMobileMore();
-      },
-      { rootMargin: '200px' }
-    );
+    if (!canLoadMore || !sentinel || typeof IntersectionObserver === 'undefined') return;
+    let active = true;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!active || !entry?.isIntersecting) return;
+      // Ignore duplicate notifications and notifications queued by an old observer.
+      setPageSelection((previous) => previous.scope === scope && previous.offset === offset
+        ? { ...previous, offset: offset + MOBILE_PAGE_SIZE }
+        : previous);
+    }, { rootMargin: '200px' });
     observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [fetchMobileMore]);
+    return () => {
+      active = false;
+      observer.disconnect();
+    };
+  }, [canLoadMore, scope, offset]);
 
-  // Reset desktop to page 1 when filters change
-  useEffect(() => {
-    setPage(1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, date, visitedFilter, sortBy, sortDir]);
+  const setPage = (value: number) => setPageSelection({ scope, page: value, offset: 0 });
 
   const handleSortChange = (by: SortBy, dir: SortDir) => {
     setSortBy(by);
@@ -246,8 +162,7 @@ export default function HistoryPage() {
   const handleVipToggle = useCallback(async (visitorId: string, newIsVip: boolean) => {
     const update = (prev: HistoryBooking[]) =>
       prev.map(b => b.visitorId === visitorId ? { ...b, isVip: newIsVip } : b);
-    setDesktopData(update);
-    setMobileData(update);
+    setResult((previous) => previous && { ...previous, rows: update(previous.rows) });
     try {
       const res = await authenticatedFetch(`/api/admin/visitors/${visitorId}`, {
         method: 'PATCH',
@@ -259,8 +174,7 @@ export default function HistoryPage() {
     } catch {
       const revert = (prev: HistoryBooking[]) =>
         prev.map(b => b.visitorId === visitorId ? { ...b, isVip: !newIsVip } : b);
-      setDesktopData(revert);
-      setMobileData(revert);
+      setResult((previous) => previous && { ...previous, rows: revert(previous.rows) });
       toast.error('Failed to update VIP status');
     }
   }, []);
@@ -308,13 +222,13 @@ export default function HistoryPage() {
       {/* ── DESKTOP CONTENT ── */}
       <div className="hidden lg:block pt-6 pb-8">
         <HistoryTable
-          bookings={desktopData}
+          bookings={viewport === 'desktop' ? rows : EMPTY_ROWS}
           total={total}
           page={page}
           pageSize={pageSize}
           onPageChange={setPage}
           onPageSizeChange={(s) => { setPageSize(s); setPage(1); }}
-          loading={desktopLoading}
+          loading={pending}
           onVipToggle={handleVipToggle}
         />
       </div>
@@ -335,14 +249,14 @@ export default function HistoryPage() {
                 </div>
               </div>
             ))
-          ) : mobileData.length === 0 ? (
+          ) : mobileRows.length === 0 ? (
             <div className="py-16 text-center">
               <p className="text-sm text-[#9E9E9E]" style={{ fontFamily: FONT }}>
                 No bookings found
               </p>
             </div>
           ) : (
-            mobileData.map((b) => <HistoryCard key={b.id} booking={b} onVipToggle={handleVipToggle} />)
+            mobileRows.map((b) => <HistoryCard key={b.id} booking={b} onVipToggle={handleVipToggle} />)
           )}
 
           {/* Load-more skeletons — inline in list, not pinned to bottom */}
@@ -361,7 +275,7 @@ export default function HistoryPage() {
           )}
 
           {/* End of list — shown when all data is loaded */}
-          {!mobileLoading && !mobileLoadingMore && mobileData.length > 0 && !hasMoreRef.current && (
+          {!pending && !scopedResult?.failed && mobileRows.length > 0 && !canLoadMore && (
             <p className="py-6 text-center text-xs text-[#BDBDBD]" style={{ fontFamily: FONT }}>
               All {total} {total === 1 ? 'booking' : 'bookings'} loaded
             </p>

@@ -9,6 +9,7 @@ vi.mock('server-only', () => ({}));
 vi.mock('@/lib/firebase/admin', () => ({ getAdminDb: () => holder.db }));
 import { createFirestoreBooking, updateFirestoreBooking, cancelFirestoreBooking } from './bookings';
 import { limitBookingAttempts } from './booking-attempt-limit';
+import { getBookingSearchCandidateGram, makeBookingSearchGrams } from './booking-search-index';
 
 const enabled = process.env.RUN_BOOKING_EMULATOR_TESTS === 'true';
 let app: App;
@@ -25,6 +26,12 @@ it.skipIf(!enabled)('enforces the contact quota atomically across create, edit, 
   const input = { visitorName: 'Quota Test', phone: '9876543210', email: 'quota@example.com', adults: 10, children: 0, bookingDate: '2099-08-20', bookingTime: '16:30:00' };
   const options = { source: 'public' as const, enforceCutoff: false };
   const first = await createFirestoreBooking(input, options);
+  const firstRef = holder.db.collection('bookings').doc(first.id);
+  expect((await firstRef.get()).get('bookingSearchGrams')).toContain(getBookingSearchCandidateGram(input.visitorName));
+  await updateFirestoreBooking(first.id, { visitorName: 'Renamed Guest' }, { enforceCutoff: false });
+  const updatedGrams = (await firstRef.get()).get('bookingSearchGrams');
+  expect(updatedGrams).toContain(getBookingSearchCandidateGram('Renamed Guest'));
+  expect(updatedGrams).toEqual(makeBookingSearchGrams({ ...input, visitorName: 'Renamed Guest' }));
   const second = await createFirestoreBooking(input, options);
   const attempts = await Promise.allSettled([
     createFirestoreBooking({ ...input, adults: 2, children: 1 }, options),

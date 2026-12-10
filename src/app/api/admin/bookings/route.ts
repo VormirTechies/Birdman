@@ -15,6 +15,7 @@ import {
   indiaCalendarDate,
 } from '@/lib/firebase/booking-capacity';
 import { createFirestoreBooking } from '@/lib/firebase/bookings';
+import { withoutBookingSearchIndex } from '@/lib/firebase/booking-search-index';
 import { adminBookingCreationSchema } from '@/models/firestore/booking';
 import { sendBookingConfirmation } from '@/lib/email';
 import { requireAdmin } from '@/lib/require-admin';
@@ -87,7 +88,7 @@ export async function GET(request: NextRequest) {
       const createdAt = field(data, 'createdAt', 'created_at') ?? null;
 
       return {
-        ...data,
+        ...withoutBookingSearchIndex(data),
         id: document.id,
         visitorName,
         visitor_name: visitorName,

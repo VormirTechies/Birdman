@@ -1,4 +1,5 @@
 import { FieldValue, Timestamp, type Firestore } from 'firebase-admin/firestore';
+import { bookingSearchIndexFields } from './booking-search-index';
 type CsvRow = Record<string, string>;
 type BookingData = Record<string, unknown>;
 function parseCsv(contents: string): CsvRow[] {
@@ -275,7 +276,9 @@ export async function importBookingCsv(db: Firestore, contents: string, zone: st
       }));
       if (inserts.length + dayTotals.length + 1 > 450) throw new Error('Import exceeds atomic write limit; split into smaller files');
       if (!dryRun) {
-        for (const data of inserts) transaction.create(bookings.doc(`supabase-${data.legacyId}`), data);
+        for (const data of inserts) {
+          transaction.create(bookings.doc(`supabase-${data.legacyId}`), { ...data, ...bookingSearchIndexFields(data) });
+        }
         for (const day of dayTotals) transaction.set(db.collection('bookingDays').doc(day.date), {
           confirmedGuests: day.confirmedGuests, updatedAt: FieldValue.serverTimestamp(),
         }, { merge: true });
