@@ -58,7 +58,7 @@ export function Header() {
             transition={{ duration: 0.5 }}
           >
       
-            <Image src="/images/parrot_logo.png" alt="Parrot Logo" width={28} height={28} />
+            <Image unoptimized src="/images/optimized/parrot_logo.webp" alt="Parrot Logo" width={28} height={28} />
           </motion.div>
           <span
             className={cn(
@@ -160,7 +160,7 @@ export function Header() {
                   <SheetHeader className="p-0">
                     <SheetTitle className="flex items-center gap-2">
                       <div className="p-2 bg-white/15 rounded-xl shadow-2xl">
-                        <Image src="/images/parrot_logo.png" alt="Parrot Logo" width={30} height={30} />
+                        <Image unoptimized src="/images/optimized/parrot_logo.webp" alt="Parrot Logo" width={30} height={30} />
                       </div>
                       {/* <span className="font-display font-bold text-lg text-sanctuary-green tracking-tight leading-none">
                         Birdman of Chennai
