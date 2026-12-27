@@ -27,6 +27,7 @@
     "seed:auth:emulator": "tsx scripts/seed-auth-users-emulator.ts",
     "seed:auth:production": "tsx scripts/seed-auth-users-production.ts",
     "migrate:bookings": "tsx scripts/migrate-bookings-to-firestore.ts",
+    "backfill:calendar": "tsx scripts/backfill-calendar.ts",
     "reconcile:bookings:emulator": "tsx scripts/reconcile-booking-counters.ts --emulator",
     "reconcile:bookings:production": "tsx scripts/reconcile-booking-counters.ts --production",
     "migrate:visitors": "tsx scripts/migrate-visitors-to-firestore.ts",
