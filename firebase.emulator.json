@@ -12,7 +12,7 @@
     "apphosting": {
       "port": 7001,
       "rootDirectory": "./",
-      "startCommand": "npm run dev"
+      "startCommand": "npm run dev -- --webpack"
     },
     "auth": {
       "port": 7002
