@@ -11,22 +11,18 @@ export function HomepageHero() {
     <section className="relative h-screen min-h-[600px] flex items-center justify-center overflow-hidden">
       {/* Background */}
       <div className="absolute inset-0">
-        <Image
-          src="/images/banner_hd.png"
-          alt="Parakeet soaring over Chennai rooftop at golden hour"
-          fill
-          priority
-          className="hidden sm:block object-cover"
-          sizes="100vw"
-        />
-        <Image
-          src="/images/mobile_banner.png"
-          alt="Parakeet soaring over Chennai rooftop at golden hour"
-          fill
-          priority
-          className="block sm:hidden object-cover"
-          sizes="100vw"
-        />
+        <picture>
+          <source media="(min-width: 40rem)" srcSet="/images/optimized/banner_hd.webp" />
+          <Image
+            src="/images/optimized/mobile_banner.webp"
+            alt="Parakeet soaring over Chennai rooftop at golden hour"
+            fill
+            unoptimized
+            loading="eager"
+            fetchPriority="high"
+            className="object-cover"
+          />
+        </picture>
         <div className="absolute inset-0 bg-hero-overlay" />
       </div>
 

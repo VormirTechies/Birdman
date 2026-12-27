@@ -1,6 +1,6 @@
 ﻿'use client';
 
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { PUBLIC_BOOKING_WINDOW_DAYS, publicBookingWindow } from '@/lib/booking-window';
 import { motion, AnimatePresence } from 'framer-motion';
 import Image from 'next/image';
@@ -77,12 +77,7 @@ type Step = 1 | 2 | 3;
 
 // ─── Constants ───────────────────────────────────────────────────────────────
 
-const HERO_IMAGES = [
-  '/images/gallery/004.jpeg',
-  '/images/gallery/006.jpeg',
-  '/images/gallery/012.jpeg',
-  '/images/gallery/013.jpeg',
-];
+const HERO_IMAGES = ['004', '006', '012', '013'];
 
 const GUIDELINES = [
   { icon: VolumeX, title: 'Silence Policy', desc: 'Maintain silence during feeding sessions' },
@@ -128,6 +123,9 @@ export function BookingClient() {
   const submitInFlight = useRef(false);
   const [step, setStep] = useState<Step>(1);
   const [heroIndex, setHeroIndex] = useState(0);
+  const [mountedSlides, setMountedSlides] = useState([0]);
+  const readySlides = useRef(new Set<number>());
+  const requestedSlide = useRef(0);
   const [calendarMonth, setCalendarMonth] = useState(() => new Date());
   const [calendarRevision, setCalendarRevision] = useState(0);
   const [calendarData, setCalendarData] = useState<Record<string, CalendarDay>>({});
@@ -158,13 +156,28 @@ export function BookingClient() {
     startTime: string;
   } | null>(null);
 
-  // ── Hero carousel auto-rotate ──────────────────────────────────────────────
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setHeroIndex((i) => (i + 1) % HERO_IMAGES.length);
-    }, 4500);
-    return () => clearInterval(timer);
+  function mountSlide(index: number) {
+    setMountedSlides(current => current.includes(index) ? current : [...current, index]);
+  }
+
+  const selectSlide = useCallback((index: number) => {
+    requestedSlide.current = index;
+    if (readySlides.current.has(index)) setHeroIndex(index);
+    else mountSlide(index);
   }, []);
+
+  // Prepare one slide ahead. Keep the previous image visible until the new one loads.
+  useEffect(() => {
+    const next = (heroIndex + 1) % HERO_IMAGES.length;
+    const preload = setTimeout(() => mountSlide(next), 3000);
+    const timer = setInterval(() => {
+      if (requestedSlide.current === heroIndex) selectSlide(next);
+    }, 4500);
+    return () => {
+      clearTimeout(preload);
+      clearInterval(timer);
+    };
+  }, [heroIndex, selectSlide]);
 
   // ── Fetch calendar data ────────────────────────────────────────────────────
   const calendarMonthKey = format(calendarMonth, 'yyyy-MM');
@@ -429,21 +442,35 @@ export function BookingClient() {
 
       {/* ── HERO CAROUSEL ──────────────────────────────────────────────────── */}
       <section className="relative h-[60vh] md:h-[72vh] overflow-hidden">
-        {HERO_IMAGES.map((src, i) => (
+        {HERO_IMAGES.map((id, i) => mountedSlides.includes(i) && (
           <motion.div
-            key={src}
+            key={id}
+            initial={false}
             className="absolute inset-0"
             animate={{ opacity: i === heroIndex ? 1 : 0 }}
             transition={{ duration: 1.4, ease: 'easeInOut' }}
           >
-            <Image
-              src={src}
-              alt="Birdman of Chennai sanctuary"
-              fill
-              className="object-cover"
-              priority={i === 0}
-              sizes="100vw"
-            />
+            <picture>
+              <source media="(min-width: 48rem)" srcSet={`/images/optimized/booking-desktop-${id}.webp`} />
+              <Image
+                src={`/images/optimized/booking-mobile-${id}.webp`}
+                alt="Birdman of Chennai sanctuary"
+                fill
+                className="object-cover"
+                unoptimized
+                loading="eager"
+                fetchPriority={i === 0 ? 'high' : 'auto'}
+                onError={() => {
+                  readySlides.current.delete(i);
+                  if (requestedSlide.current === i) requestedSlide.current = heroIndex;
+                  if (i !== heroIndex) setMountedSlides(current => current.filter(slide => slide !== i));
+                }}
+                onLoad={() => {
+                  readySlides.current.add(i);
+                  if (requestedSlide.current === i) setHeroIndex(i);
+                }}
+              />
+            </picture>
           </motion.div>
         ))}
 
@@ -475,7 +502,7 @@ export function BookingClient() {
           {HERO_IMAGES.map((_, i) => (
             <button
               key={i}
-              onClick={() => setHeroIndex(i)}
+              onClick={() => selectSlide(i)}
               aria-label={`Go to image ${i + 1}`}
               suppressHydrationWarning
               className={cn(

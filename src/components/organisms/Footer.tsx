@@ -62,7 +62,7 @@ export function Footer() {
           >
             {/* <Bird className="w-5 h-5" /> */}
 
-            <Image src="/images/parrot_logo.png" alt="Parrot Logo" width={28} height={28} />
+            <Image unoptimized src="/images/optimized/parrot_logo.webp" alt="Parrot Logo" width={28} height={28} />
             Book Your Visit
           </Link>
         </div>
@@ -76,7 +76,7 @@ export function Footer() {
             <div>
               <Link href="/" className="flex items-center gap-2 mb-4">
                 {/* <Bird className="w-6 h-6 text-sanctuary-green-light" /> */}
-                <Image src="/images/parrot_logo.png" alt="Parrot Logo" width={28} height={28} />
+                <Image unoptimized src="/images/optimized/parrot_logo.webp" alt="Parrot Logo" width={28} height={28} />
                 <span className="font-display font-bold text-lg">
                   Birdman of Chennai
                 </span>

@@ -67,9 +67,9 @@ const stats = [
 ];
 
 const galleryPreview = [
-  { src: "/images/gallery/005.jpeg", alt: "Parakeets feeding on rooftop" },
-  { src: "/images/gallery/006.jpeg", alt: "Flock of parakeets in flight" },
-  { src: "/images/gallery/014.jpeg", alt: "Green parakeets gathering" },
+  { src: "/images/optimized/005.webp", alt: "Parakeets feeding on rooftop" },
+  { src: "/images/optimized/006.webp", alt: "Flock of parakeets in flight" },
+  { src: "/images/optimized/014.webp", alt: "Green parakeets gathering" },
 ];
 
 export default async function HomePage() {
@@ -120,7 +120,8 @@ export default async function HomePage() {
               <div className="relative">
                 <div className="relative aspect-[4/5] rounded-3xl overflow-hidden shadow-hero">
                   <Image
-                    src="/images/gallery/sudarson-001.png"
+                    src="/images/optimized/sudarson-001.webp"
+                    unoptimized
                     alt="Mr. Sudarson Sah — The Birdman of Chennai, depicted with parakeets and divine inspiration"
                     fill
                     className="object-cover"
@@ -192,6 +193,7 @@ export default async function HomePage() {
                   <div className="relative aspect-4/3 rounded-2xl overflow-hidden shadow-card">
                     <Image
                       src={img.src}
+                      unoptimized
                       alt={img.alt}
                       fill
                       className="object-cover transition-transform duration-700 group-hover:scale-110"
