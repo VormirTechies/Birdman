@@ -1,4 +1,4 @@
-// Run with node scripts/optimize-home-images.mjs when replacing a source photo.
+// Run with node scripts/optimize-public-images.mjs when replacing a source photo.
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -23,4 +23,17 @@ for (const [source, width] of [
   const result = await image.webp({ ...options, effort: 6 })
     .toFile(fileURLToPath(new URL(name, output)));
   console.log(name, result.width, result.height, result.size);
+}
+
+// Booking hero spans the viewport, unlike the homepage gallery thumbnails.
+for (const id of ['004', '006', '012', '013']) {
+  const source = fileURLToPath(new URL(`gallery/${id}.jpeg`, images));
+  for (const variant of ['mobile', 'desktop']) {
+    const image = sharp(source).autoOrient();
+    if (variant === 'mobile') image.resize({ width: 1200, withoutEnlargement: true });
+    const name = `booking-${variant}-${id}.webp`;
+    const result = await image.webp({ quality: 82, effort: 6 })
+      .toFile(fileURLToPath(new URL(name, output)));
+    console.log(name, result.width, result.height, result.size);
+  }
 }
